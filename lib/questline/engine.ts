@@ -71,11 +71,27 @@ export function shiftDays(date: Date, n: number): Date {
   return d;
 }
 
-/** Locale-independent date key: 'YYYY-MM-DD' in local time. */
-export const toDateKey = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Locale-independent date key: 'YYYY-MM-DD' in local time or at explicit `tzOffsetMin` (JS `getTimezoneOffset()`). */
+export function toDateKey(d: Date, tzOffsetMin?: number): string {
+  if (tzOffsetMin !== undefined && Number.isFinite(tzOffsetMin)) {
+    const shifted = new Date(d.getTime() - tzOffsetMin * 60_000);
+    return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+  }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
-export const isoDay = (offsetDays: number) => toDateKey(shiftDays(new Date(), offsetDays));
+export function isoDay(offsetDays: number, now = new Date(), tzOffsetMin?: number): string {
+  if (tzOffsetMin !== undefined && Number.isFinite(tzOffsetMin)) {
+    return toDateKey(new Date(now.getTime() + offsetDays * 86_400_000), tzOffsetMin);
+  }
+  return toDateKey(shiftDays(now, offsetDays));
+}
+
+function prevDateKey(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const prev = new Date(Date.UTC(y, m - 1, d) - 86_400_000);
+  return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}-${String(prev.getUTCDate()).padStart(2, '0')}`;
+}
 
 export const makeTask = (
   t: string,
@@ -83,7 +99,8 @@ export const makeTask = (
   p: Priority = 'Medium',
   due = '',
   est: number | null = null,
-): Task => ({ id: uid(), t, type, p, due, est, note: '', done: false, open: false });
+  id = uid(),
+): Task => ({ id, t, type, p, due, est, note: '', done: false, open: false });
 
 /* ---------- DAG engine ---------- */
 
@@ -182,6 +199,7 @@ export function applyToggle(
   levelId: string,
   taskId: string,
   now = new Date(),
+  tzOffsetMin?: number,
 ): ToggleResult | null {
   const world = data.worlds.find((w) => w.id === data.cur);
   const level = world?.levels.find((l) => l.id === levelId);
@@ -194,8 +212,11 @@ export function applyToggle(
   const before = Object.fromEntries(levels.map((l) => [l.id, levelStatus(l, levels)]));
   task.done = !task.done;
 
-  const today = toDateKey(now);
-  const yesterday = toDateKey(shiftDays(now, -1));
+  const today = toDateKey(now, tzOffsetMin);
+  const yesterday =
+    tzOffsetMin !== undefined && Number.isFinite(tzOffsetMin)
+      ? toDateKey(new Date(now.getTime() - 86_400_000), tzOffsetMin)
+      : toDateKey(shiftDays(now, -1));
 
   if (task.done) {
     if (data.last !== today) {
@@ -205,10 +226,33 @@ export function applyToggle(
     data.days[today] = (data.days[today] || 0) + 1;
     data.log = pushLog(data.log, `Cleared "${task.t}" (+${TASK_XP} XP)`);
   } else {
-    // Reverse: decrement day count, recalculate streak
     if (data.days[today] != null) {
       data.days[today] = Math.max(0, data.days[today] - 1);
       if (data.days[today] === 0) delete data.days[today];
+    }
+    if ((data.days[today] ?? 0) === 0 && data.last === today) {
+      if ((data.days[yesterday] ?? 0) > 0) {
+        data.last = yesterday;
+        data.streak = Math.max(1, data.streak - 1);
+      } else {
+        const activeKeys = Object.keys(data.days)
+          .filter((k) => (data.days[k] ?? 0) > 0)
+          .sort((a, b) => b.localeCompare(a));
+        if (activeKeys.length === 0) {
+          data.last = null;
+          data.streak = 0;
+        } else {
+          const mostRecentKey = activeKeys[0];
+          let streak = 0;
+          let cursor = mostRecentKey;
+          while ((data.days[cursor] ?? 0) > 0) {
+            streak++;
+            cursor = prevDateKey(cursor);
+          }
+          data.last = mostRecentKey;
+          data.streak = streak;
+        }
+      }
     }
     data.log = pushLog(data.log, `Unchecked "${task.t}"`);
   }
@@ -236,8 +280,8 @@ const pos = (i: number) => ({ x: Math.round(Math.sin(i * 0.8) * 160), y: i * 120
 const SEED_PRIORITY: Priority[] = ['Medium', 'High', 'Low', 'Critical'];
 const SEED_EST = [20, 30, 45, 60];
 
-const makeWorld = (prefix: string, name: string, theme: Theme, specs: LevelSpec[]): World => ({
-  id: uid(),
+const makeWorld = (prefix: string, name: string, theme: Theme, specs: LevelSpec[], now?: Date): World => ({
+  id: `world-${prefix}`,
   name,
   theme,
   levels: specs.map(([title, deps, tasks, boss, icon], i) => ({
@@ -253,39 +297,58 @@ const makeWorld = (prefix: string, name: string, theme: Theme, specs: LevelSpec[
         t,
         TASK_TYPES[(i + j) % 4],
         SEED_PRIORITY[(i * 2 + j) % 4],
-        i === 0 && j === 0 ? isoDay(1) : '',
+        now && i === 0 && j === 0 ? isoDay(1, now) : '',
         SEED_EST[(i + j) % 4],
+        `${prefix}-L${i}-T${j}`,
       ),
     ),
   })),
 });
 
-export function createSeed(): QuestData {
+export function createSeed(now?: Date): QuestData {
   const worlds = [
-    makeWorld('fs', 'Full-Stack Project', 'forest', [
-      ['Boot camp', [], ['Run create-next-app', 'Write Prisma schema', 'Migrate the database']],
-      ['First map', [0], ['Render XYFlow canvas', 'Build LevelNode']],
-      ['Task drawer', [1], ['Slide-over drawer', 'Optimistic toggle']],
-      ['HUD', [1], ['XP bar and streak', 'Activity feed']],
-      ['Game loop', [2, 3], ['XP formula', 'DAG auto-unlock']],
-      ['Mobile pass', [4], ['Pinch to zoom', 'Focus button']],
-      ['Ship it', [5], ['Deploy', 'Invite 3 testers'], true],
-    ]),
-    makeWorld('lang', 'Language Learning', 'desert', [
-      ['Alphabet', [], ['Learn letters', 'Daily 10-min drill']],
-      ['Greetings', [0], ['20 core phrases', 'Record yourself']],
-      ['Food and travel', [1], ['Menu vocabulary', 'Ask for directions']],
-      ['Grammar core', [1], ['Present tense', 'Question words']],
-      ['Conversations', [2, 3], ['Chat with a partner', 'Watch a short film']],
-      ['Exam day', [4], ['Mock exam', 'Book the test'], true],
-    ]),
-    makeWorld('fit', 'Fitness Journey', 'space', [
-      ['Baseline', [], ['Easy 3 km run', 'Log resting heart rate']],
-      ['Base miles', [0], ['3 runs this week', 'Stretch routine']],
-      ['Strength block', [0], ['Squat day', 'Core circuit']],
-      ['Tempo work', [1, 2], ['Tempo 20 min', 'Hill repeats']],
-      ['Race week', [3], ['Taper plan', 'Race day'], true],
-    ]),
+    makeWorld(
+      'fs',
+      'Full-Stack Project',
+      'forest',
+      [
+        ['Boot camp', [], ['Run create-next-app', 'Write Prisma schema', 'Migrate the database']],
+        ['First map', [0], ['Render XYFlow canvas', 'Build LevelNode']],
+        ['Task drawer', [1], ['Slide-over drawer', 'Optimistic toggle']],
+        ['HUD', [1], ['XP bar and streak', 'Activity feed']],
+        ['Game loop', [2, 3], ['XP formula', 'DAG auto-unlock']],
+        ['Mobile pass', [4], ['Pinch to zoom', 'Focus button']],
+        ['Ship it', [5], ['Deploy', 'Invite 3 testers'], true],
+      ],
+      now,
+    ),
+    makeWorld(
+      'lang',
+      'Language Learning',
+      'desert',
+      [
+        ['Alphabet', [], ['Learn letters', 'Daily 10-min drill']],
+        ['Greetings', [0], ['20 core phrases', 'Record yourself']],
+        ['Food and travel', [1], ['Menu vocabulary', 'Ask for directions']],
+        ['Grammar core', [1], ['Present tense', 'Question words']],
+        ['Conversations', [2, 3], ['Chat with a partner', 'Watch a short film']],
+        ['Exam day', [4], ['Mock exam', 'Book the test'], true],
+      ],
+      now,
+    ),
+    makeWorld(
+      'fit',
+      'Fitness Journey',
+      'space',
+      [
+        ['Baseline', [], ['Easy 3 km run', 'Log resting heart rate']],
+        ['Base miles', [0], ['3 runs this week', 'Stretch routine']],
+        ['Strength block', [0], ['Squat day', 'Core circuit']],
+        ['Tempo work', [1, 2], ['Tempo 20 min', 'Hill repeats']],
+        ['Race week', [3], ['Taper plan', 'Race day'], true],
+      ],
+      now,
+    ),
   ];
   return { worlds, cur: worlds[0].id, streak: 0, last: null, days: {}, log: [], sound: true };
 }

@@ -8,14 +8,27 @@ interface Props {
   xp: number;
   streak: number;
   days: Record<string, number>;
+  activityCount?: number;
   onWorld: (id: string) => void;
+  onOpenWorlds?: () => void;
+  onOpenActivity?: () => void;
 }
 
-export default function Hud({ worlds, cur, xp, streak, days, onWorld }: Props) {
+export default function Hud({
+  worlds,
+  cur,
+  xp,
+  streak,
+  days,
+  activityCount = 0,
+  onWorld,
+  onOpenWorlds,
+  onOpenActivity,
+}: Props) {
   const L = charLevel(xp);
   const lo = threshold(L);
   const hi = threshold(L + 1);
-  const pct = Math.min(100, ((xp - lo) / (hi - lo)) * 100);
+  const pct = hi > lo ? Math.min(100, ((xp - lo) / (hi - lo)) * 100) : 100;
 
   const cells = [];
   for (let i = 13; i >= 0; i--) {
@@ -27,7 +40,7 @@ export default function Hud({ worlds, cur, xp, streak, days, onWorld }: Props) {
 
   return (
     <div className="hud">
-      <div className="pill">
+      <div className="pill ql-world-pill">
         <select aria-label="World" value={cur} onChange={(e) => onWorld(e.target.value)}>
           {worlds.map((w) => (
             <option key={w.id} value={w.id}>
@@ -35,6 +48,17 @@ export default function Hud({ worlds, cur, xp, streak, days, onWorld }: Props) {
             </option>
           ))}
         </select>
+        {onOpenWorlds && (
+          <button
+            type="button"
+            className="ql-hud-icon"
+            aria-label="Manage worlds"
+            title="Manage worlds"
+            onClick={onOpenWorlds}
+          >
+            ⚙
+          </button>
+        )}
       </div>
       <div className="pill lv">Lv {L}</div>
       <div className="pill xp">
@@ -49,6 +73,16 @@ export default function Hud({ worlds, cur, xp, streak, days, onWorld }: Props) {
           {cells}
         </div>
       </div>
+      {onOpenActivity && (
+        <button
+          type="button"
+          className="pill ql-log-btn"
+          aria-label="Open activity log"
+          onClick={onOpenActivity}
+        >
+          📜 Log{activityCount > 0 ? <span className="ql-badge">{activityCount}</span> : null}
+        </button>
+      )}
     </div>
   );
 }

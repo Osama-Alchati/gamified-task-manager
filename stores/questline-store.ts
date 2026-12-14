@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import {
   applyToggle,
   createSeed,
@@ -46,6 +46,12 @@ const dataOf = (s: QuestData): QuestData => ({
   log: s.log,
   sound: s.sound,
 });
+
+const noopStorage: StateStorage = {
+  getItem: () => null,
+  setItem: () => {},
+  removeItem: () => {},
+};
 
 export const useQuestStore = create<QuestData & Actions>()(
   persist(
@@ -179,7 +185,7 @@ export const useQuestStore = create<QuestData & Actions>()(
     {
       name: 'questline-v3',
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => (typeof window !== 'undefined' ? window.localStorage : noopStorage)),
       partialize: (s) => dataOf(s),
     },
   ),
