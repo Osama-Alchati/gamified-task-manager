@@ -2,16 +2,18 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import type {
-  Level,
-  Priority,
-  Task,
-  TaskType,
-  Theme,
-  ToggleResult,
-  World,
+import {
+  createSeed,
+  type Level,
+  type Priority,
+  type Task,
+  type TaskType,
+  type Theme,
+  type ToggleResult,
+  type World,
 } from '@/lib/questline/engine';
 import type { QuestStatePayload, TemplateId } from '@/lib/questline/types';
+import { buildWorldFromTemplate } from '@/lib/world-templates';
 import {
   applyOptimisticAddLevel,
   applyOptimisticAddTask,
@@ -42,6 +44,80 @@ import {
 
 export const QUESTLINE_QUERY_KEY = ['questline'] as const;
 const CACHE_STORAGE_KEY = 'questline-cache-v1';
+const GUEST_STORAGE_KEY = 'questline-guest-v1';
+
+let lastRawGuest: string | null = null;
+let lastParsedGuest: QuestStatePayload | undefined;
+const guestListeners = new Set<() => void>();
+
+function createGuestSeedPayload(): QuestStatePayload {
+  return {
+    ...createSeed(),
+    activity: [],
+    storage: 'memory',
+    user: {
+      id: 'guest-local',
+      email: 'guest@local',
+      name: 'Guest',
+      mode: 'guest',
+    },
+  };
+}
+
+function readGuestSnapshot(): QuestStatePayload | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = window.localStorage.getItem(GUEST_STORAGE_KEY);
+    if (raw === lastRawGuest && lastParsedGuest) return lastParsedGuest;
+    lastRawGuest = raw;
+    if (!raw) {
+      const seeded = createGuestSeedPayload();
+      lastParsedGuest = seeded;
+      return seeded;
+    }
+    const parsed = JSON.parse(raw) as QuestStatePayload;
+    if (!parsed || !Array.isArray(parsed.worlds) || parsed.worlds.length === 0) {
+      const seeded = createGuestSeedPayload();
+      lastParsedGuest = seeded;
+      return seeded;
+    }
+    lastParsedGuest = parsed;
+    return parsed;
+  } catch {
+    return createGuestSeedPayload();
+  }
+}
+
+function subscribeGuest(listener: () => void): () => void {
+  guestListeners.add(listener);
+  if (typeof window === 'undefined') {
+    return () => guestListeners.delete(listener);
+  }
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === GUEST_STORAGE_KEY || e.key === null) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    guestListeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+function writeGuestSnapshot(payload: QuestStatePayload): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = JSON.stringify(payload);
+    if (serialized === lastRawGuest) return;
+    window.localStorage.setItem(GUEST_STORAGE_KEY, serialized);
+    lastRawGuest = serialized;
+    lastParsedGuest = payload;
+    for (const listener of guestListeners) {
+      listener();
+    }
+  } catch {
+    /* ignore storage quota / privacy mode errors */
+  }
+}
 
 let lastRawCache: string | null = null;
 let lastParsedCache: QuestStatePayload | undefined;
@@ -119,15 +195,24 @@ type QueuedMutationResult<TResponse = unknown> =
   | { skippedAborted: false; response: TResponse };
 
 export interface UseQuestlineSyncOptions {
+  mode?: 'guest' | 'server';
+  enabled?: boolean;
   onErrorToast?: (message: string) => void;
   onLevelIdResolved?: (tempId: string, serverId: string) => void;
 }
 
 export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
+  const isGuestMode = options.mode === 'guest';
+  const isEnabled = options.enabled ?? true;
   const queryClient = useQueryClient();
   const cachedFallback = useSyncExternalStore(
     subscribeCache,
     readCachedSnapshot,
+    getServerCachedSnapshot,
+  );
+  const guestSnapshot = useSyncExternalStore(
+    subscribeGuest,
+    readGuestSnapshot,
     getServerCachedSnapshot,
   );
 
@@ -215,6 +300,7 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
 
   const query = useQuery<QuestStatePayload>({
     queryKey: QUESTLINE_QUERY_KEY,
+    enabled: isEnabled && !isGuestMode,
     queryFn: async () => {
       const tzOffsetMin = typeof window !== 'undefined' ? new Date().getTimezoneOffset() : 0;
       const fresh = await fetchQuestline(tzOffsetMin);
@@ -321,8 +407,11 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
   });
 
   const getCurrentState = useCallback((): QuestStatePayload | undefined => {
+    if (isGuestMode) {
+      return guestSnapshot ?? readGuestSnapshot();
+    }
     return queryClient.getQueryData<QuestStatePayload>(QUESTLINE_QUERY_KEY) ?? cachedFallback;
-  }, [queryClient, cachedFallback]);
+  }, [isGuestMode, guestSnapshot, queryClient, cachedFallback]);
 
   const dispatchOptimistic = useCallback(
     <TResponse,>(params: {
@@ -335,6 +424,13 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
     }): boolean => {
       const current = getCurrentState();
       if (!current) return false;
+
+      if (isGuestMode) {
+        const next = params.applyOptimistic(current);
+        if (next === null) return false;
+        writeGuestSnapshot(applyOpenTaskIds(next));
+        return true;
+      }
 
       if (!lastConfirmedStateRef.current) {
         lastConfirmedStateRef.current = applyOpenTaskIds(current);
@@ -364,7 +460,7 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
       mutation.mutate(op as QueuedMutationOp<unknown>);
       return true;
     },
-    [getCurrentState, applyOpenTaskIds, queryClient, mutation],
+    [isGuestMode, getCurrentState, applyOpenTaskIds, queryClient, mutation],
   );
 
   const setWorld = useCallback(
@@ -645,6 +741,20 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
     async (input: { name: string; theme: Theme; templateId?: TemplateId }): Promise<World | null> => {
       const current = getCurrentState();
       if (!current) return null;
+      if (isGuestMode) {
+        const world = buildWorldFromTemplate(
+          input.templateId ?? 'blank',
+          input.name.trim() || 'New World',
+          input.theme,
+        );
+        const next: QuestStatePayload = {
+          ...current,
+          cur: world.id,
+          worlds: [...current.worlds, world],
+        };
+        writeGuestSnapshot(applyOpenTaskIds(next));
+        return world;
+      }
       if (!lastConfirmedStateRef.current) {
         lastConfirmedStateRef.current = applyOpenTaskIds(current);
       }
@@ -666,7 +776,7 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
         return null;
       }
     },
-    [getCurrentState, applyOpenTaskIds, queryClient, mutation],
+    [isGuestMode, getCurrentState, applyOpenTaskIds, queryClient, mutation],
   );
 
   const updateWorldInfo = useCallback(
@@ -687,6 +797,23 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
     async (worldId: string): Promise<{ deletedId: string; nextWorldId: string } | null> => {
       const current = getCurrentState();
       if (!current) return null;
+      if (isGuestMode) {
+        if (current.worlds.length <= 1) {
+          onErrorToastRef.current?.('Cannot delete the last remaining world');
+          return null;
+        }
+        const remaining = current.worlds.filter((w) => w.id !== worldId);
+        if (remaining.length === current.worlds.length) return null;
+        const nextWorldId = current.cur === worldId ? remaining[0].id : current.cur;
+        writeGuestSnapshot(
+          applyOpenTaskIds({
+            ...current,
+            cur: nextWorldId,
+            worlds: remaining,
+          }),
+        );
+        return { deletedId: worldId, nextWorldId };
+      }
       if (!lastConfirmedStateRef.current) {
         lastConfirmedStateRef.current = applyOpenTaskIds(current);
       }
@@ -713,12 +840,20 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
         return null;
       }
     },
-    [getCurrentState, applyOpenTaskIds, queryClient, mutation],
+    [isGuestMode, getCurrentState, applyOpenTaskIds, queryClient, mutation],
   );
 
   const resetAll = useCallback(async (): Promise<QuestStatePayload | null> => {
     const current = getCurrentState();
     if (!current) return null;
+    if (isGuestMode) {
+      openTaskIdsRef.current?.clear();
+      levelAliasRef.current.clear();
+      taskAliasRef.current.clear();
+      const fresh = createGuestSeedPayload();
+      writeGuestSnapshot(fresh);
+      return fresh;
+    }
     if (!lastConfirmedStateRef.current) {
       lastConfirmedStateRef.current = applyOpenTaskIds(current);
     }
@@ -745,18 +880,18 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
     } catch {
       return null;
     }
-  }, [getCurrentState, applyOpenTaskIds, queryClient, mutation]);
+  }, [isGuestMode, getCurrentState, applyOpenTaskIds, queryClient, mutation]);
 
-  const state = query.data ?? cachedFallback;
+  const state = isGuestMode ? guestSnapshot : (query.data ?? cachedFallback);
 
   return useMemo(
     () => ({
       state,
-      isLoading: query.isPending && !state,
-      isFetching: query.isFetching,
-      isError: query.isError,
-      error: query.error,
-      isMutating: mutation.isPending,
+      isLoading: isGuestMode ? !state : (query.isPending && !state),
+      isFetching: isGuestMode ? false : query.isFetching,
+      isError: isGuestMode ? false : query.isError,
+      error: isGuestMode ? null : query.error,
+      isMutating: isGuestMode ? false : mutation.isPending,
       setWorld,
       toggleSound,
       toggleTask,
@@ -774,6 +909,7 @@ export function useQuestlineSync(options: UseQuestlineSyncOptions = {}) {
       resetAll,
     }),
     [
+      isGuestMode,
       state,
       query.isPending,
       query.isFetching,

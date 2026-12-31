@@ -14,11 +14,13 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { useAuthSession } from '@/lib/client/useAuthSession';
 import { useQuestlineSync } from '@/lib/client/useQuestlineSync';
 import { totalXp } from '@/lib/questline/engine';
 import { chime, confetti, fanfare, floatXp } from '@/lib/questline/fx';
 import type { QuestlineAppProps } from '@/lib/questline/types';
 import ActivityDrawer from './ActivityDrawer';
+import AuthModal from './AuthModal';
 import Drawer from './Drawer';
 import Hud from './Hud';
 import MapCanvas from './MapCanvas';
@@ -39,6 +41,7 @@ export default function QuestlineApp({ fontClass = '', initialWorldId }: Questli
   const [builder, setBuilder] = useState(false);
   const [worldModalOpen, setWorldModalOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [trackedInitialWorldId, setTrackedInitialWorldId] = useState(initialWorldId);
   const [deletedActiveWorld, setDeletedActiveWorld] = useState(false);
@@ -63,7 +66,12 @@ export default function QuestlineApp({ fontClass = '', initialWorldId }: Questli
     setSel((prev) => (prev === tempId ? serverId : prev));
   }, []);
 
+  const authQuery = useAuthSession();
+  const syncMode = authQuery.data?.mode === 'guest' ? 'guest' : 'server';
+
   const sync = useQuestlineSync({
+    mode: syncMode,
+    enabled: !authQuery.isPending,
     onErrorToast: say,
     onLevelIdResolved,
   });
@@ -353,9 +361,11 @@ export default function QuestlineApp({ fontClass = '', initialWorldId }: Questli
         streak={streak}
         days={days}
         activityCount={activity.length}
+        session={authQuery.data}
         onWorld={onWorld}
         onOpenWorlds={() => setWorldModalOpen(true)}
         onOpenActivity={onOpenActivity}
+        onOpenAuth={() => setAuthModalOpen(true)}
       />
 
       <div className="tools">
@@ -449,6 +459,12 @@ export default function QuestlineApp({ fontClass = '', initialWorldId }: Questli
           return res;
         }}
         onNotify={say}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        session={authQuery.data}
+        onClose={() => setAuthModalOpen(false)}
       />
 
       <div className="toast" role="status" data-on={toast ? '' : undefined}>

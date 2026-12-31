@@ -4,7 +4,19 @@ export interface SessionUser {
   id: string;
   email: string;
   name: string;
-  mode: 'hmac' | 'demo';
+  image?: string | null;
+  mode: 'oauth' | 'hmac' | 'demo' | 'guest';
+}
+
+export interface AuthSessionInfo {
+  authenticated: boolean;
+  mode: 'oauth' | 'hmac' | 'demo' | 'guest';
+  user: SessionUser | null;
+  providers: {
+    github: boolean;
+    google: boolean;
+  };
+  authConfigured: boolean;
 }
 
 export type ActivityActionType =

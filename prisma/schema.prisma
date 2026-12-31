@@ -31,6 +31,7 @@ enum Priority {
 model User {
   id            String        @id @default(uuid())
   email         String        @unique
+  emailVerified DateTime?
   name          String?
   image         String?
   totalXp       Int           @default(0)
@@ -39,7 +40,47 @@ model User {
   createdAt     DateTime      @default(now())
   worlds        World[]
   activity      ActivityLog[]
-  // TODO(phase 1): add Account / Session / VerificationToken models from the Auth.js Prisma adapter
+  accounts      Account[]
+  sessions      Session[]
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@id([identifier, token])
 }
 
 // The spec calls this entity "Map"; it is named World here to match the UI and the /worlds/[worldId] route.

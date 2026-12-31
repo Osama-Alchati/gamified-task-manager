@@ -1,6 +1,7 @@
 'use client';
 
 import { charLevel, shiftDays, threshold, toDateKey } from '@/lib/questline/engine';
+import type { AuthSessionInfo } from '@/lib/questline/types';
 
 interface Props {
   worlds: { id: string; name: string }[];
@@ -9,9 +10,11 @@ interface Props {
   streak: number;
   days: Record<string, number>;
   activityCount?: number;
+  session?: AuthSessionInfo;
   onWorld: (id: string) => void;
   onOpenWorlds?: () => void;
   onOpenActivity?: () => void;
+  onOpenAuth?: () => void;
 }
 
 export default function Hud({
@@ -21,9 +24,11 @@ export default function Hud({
   streak,
   days,
   activityCount = 0,
+  session,
   onWorld,
   onOpenWorlds,
   onOpenActivity,
+  onOpenAuth,
 }: Props) {
   const L = charLevel(xp);
   const lo = threshold(L);
@@ -81,6 +86,20 @@ export default function Hud({
           onClick={onOpenActivity}
         >
           📜 Log{activityCount > 0 ? <span className="ql-badge">{activityCount}</span> : null}
+        </button>
+      )}
+      {onOpenAuth && (
+        <button
+          type="button"
+          className={`pill ql-auth-pill${session?.authenticated ? ' signed' : ''}`}
+          aria-label={session?.authenticated ? 'Account settings' : 'Sign in or guest mode'}
+          onClick={onOpenAuth}
+        >
+          {session?.authenticated && session.user
+            ? `☁️ ${session.user.name.split(' ')[0]}`
+            : session?.mode === 'guest'
+              ? '👤 Guest · Sign in'
+              : '👤 Demo'}
         </button>
       )}
     </div>

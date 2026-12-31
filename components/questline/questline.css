@@ -170,6 +170,21 @@
 .ql .ql-act-xp{flex:none;font-size:.75rem;font-weight:800;background:var(--mint);color:#fff;border:2px solid var(--ink);border-radius:999px;padding:1px 8px}
 .ql .ql-act-xp.neg{background:var(--coral)}
 
+/* Auth pill & modal */
+.ql .ql-auth-pill{cursor:pointer;font-weight:700;gap:6px}
+.ql .ql-auth-pill.signed{background:var(--mint);color:#fff}
+.ql .ql-auth-modal{width:min(440px,100%)}
+.ql .ql-auth-profile{display:flex;align-items:center;gap:12px}
+.ql .ql-auth-avatar{width:40px;height:40px;border-radius:999px;background:var(--sun);color:#23304a;border:3px solid var(--ink);display:grid;place-items:center;font-weight:800;font-size:1.1rem;flex:none}
+.ql .ql-auth-meta{display:grid;gap:2px;min-width:0}
+.ql .ql-auth-meta span{font-size:.82rem;opacity:.75;overflow:hidden;text-overflow:ellipsis}
+.ql .ql-auth-note{margin:0;font-size:.88rem;line-height:1.45;opacity:.9}
+.ql .ql-auth-providers{display:grid;gap:8px}
+.ql .ql-auth-btn{width:100%;padding:8px 14px;border-radius:14px;font-weight:800;text-align:center}
+.ql .ql-auth-btn:disabled{opacity:.5;cursor:not-allowed}
+.ql .ql-auth-hint{margin:0;font-size:.78rem;opacity:.75;line-height:1.4}
+.ql .ql-auth-actions{display:flex;justify-content:flex-start}
+
 /* World not found fallback */
 .ql .ql-notfound{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;text-align:center}
 .ql .ql-notfound h1{margin:0;font-size:1.6rem;font-weight:800}

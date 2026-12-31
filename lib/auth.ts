@@ -119,6 +119,14 @@ function extractBearerToken(authHeader: string | null): string | null {
   return null;
 }
 
+function hasAuthJsSessionCookie(cookieHeader: string | null): boolean {
+  if (!cookieHeader) return false;
+  return (
+    extractCookieToken(cookieHeader, 'authjs.session-token') !== null ||
+    extractCookieToken(cookieHeader, '__Secure-authjs.session-token') !== null
+  );
+}
+
 export async function getSessionUser(request?: Request): Promise<SessionUser | null> {
   if (!isAuthConfigured()) {
     return DEMO_USER;
@@ -133,9 +141,29 @@ export async function getSessionUser(request?: Request): Promise<SessionUser | n
     return verifySessionToken(bearer);
   }
 
-  const cookieToken = extractCookieToken(request.headers.get('cookie'), SESSION_COOKIE_NAME);
+  const cookieHeader = request.headers.get('cookie');
+  const cookieToken = extractCookieToken(cookieHeader, SESSION_COOKIE_NAME);
   if (cookieToken) {
     return verifySessionToken(cookieToken);
+  }
+
+  if (hasAuthJsSessionCookie(cookieHeader)) {
+    try {
+      const { auth } = await import('@/auth');
+      const session = await auth();
+      const u = session?.user;
+      if (u && typeof u.id === 'string' && u.id.trim().length > 0 && typeof u.email === 'string') {
+        return {
+          id: u.id,
+          email: u.email,
+          name: typeof u.name === 'string' && u.name.trim() ? u.name : u.email.split('@')[0] || 'Adventurer',
+          image: u.image ?? null,
+          mode: 'oauth',
+        };
+      }
+    } catch {
+      /* Outside Next.js request scope or unconfigured session; treat as unauthenticated */
+    }
   }
 
   return null;

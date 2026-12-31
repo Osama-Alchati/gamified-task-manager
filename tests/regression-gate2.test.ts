@@ -32,7 +32,8 @@ import {
   createOptimisticStore,
   executeOptimisticStep,
 } from "@/lib/client/questline-api";
-import type { QuestStatePayload } from "@/lib/questline/types";
+import { GET as getSessionInfo } from "@/app/api/auth/session-info/route";
+import type { AuthSessionInfo, QuestStatePayload } from "@/lib/questline/types";
 import { GET as getQuestline } from "@/app/api/questline/route";
 import { POST as resetQuestline } from "@/app/api/questline/reset/route";
 import { PATCH as patchPreferences } from "@/app/api/preferences/route";
@@ -338,5 +339,36 @@ describe("Gate 2 boundary, fallback, DAG, and markdown regression checks", () =>
     const ids = store.getState().worlds[0].levels[0].tasks.map((t) => t.id);
     assert.equal(ids.includes("t-fail"), false);
     assert.equal(ids.includes("t-pass"), true);
+  });
+
+  it("reports demo, guest, and authenticated modes cleanly from /api/auth/session-info", async () => {
+    process.env.AUTH_SECRET = "";
+    const demoRes = await getSessionInfo(new Request("http://localhost:3000/api/auth/session-info"));
+    assert.equal(demoRes.status, 200);
+    const demoBody = (await demoRes.json()) as AuthSessionInfo;
+    assert.equal(demoBody.mode, "demo");
+    assert.equal(demoBody.authenticated, false);
+    assert.equal(demoBody.authConfigured, false);
+
+    process.env.AUTH_SECRET = "test-auth-secret-123";
+    const guestRes = await getSessionInfo(new Request("http://localhost:3000/api/auth/session-info"));
+    assert.equal(guestRes.status, 200);
+    const guestBody = (await guestRes.json()) as AuthSessionInfo;
+    assert.equal(guestBody.mode, "guest");
+    assert.equal(guestBody.authenticated, false);
+    assert.equal(guestBody.authConfigured, true);
+    assert.equal(guestBody.user, null);
+
+    const token = signSessionToken({ id: "u-1", email: "hero@example.com", name: "Hero" });
+    const authedRes = await getSessionInfo(
+      new Request("http://localhost:3000/api/auth/session-info", {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+    );
+    assert.equal(authedRes.status, 200);
+    const authedBody = (await authedRes.json()) as AuthSessionInfo;
+    assert.equal(authedBody.mode, "hmac");
+    assert.equal(authedBody.authenticated, true);
+    assert.equal(authedBody.user?.id, "u-1");
   });
 });
