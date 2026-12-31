@@ -1176,6 +1176,10 @@ function parseMeta(meta: DbJsonValue | null): ParsedMetadata {
 export class PrismaQuestRepository implements QuestRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
+  private runTx<T>(fn: (tx: TxClient) => Promise<T>): Promise<T> {
+    return this.prisma.$transaction((rawTx) => fn(rawTx as unknown as TxClient));
+  }
+
   private async ensureUserAndSeed(user: SessionUser, tx: TxClient): Promise<void> {
     await tx.user.upsert({
       where: { id: user.id },
@@ -1516,7 +1520,7 @@ export class PrismaQuestRepository implements QuestRepository {
   }
 
   async getState(user: SessionUser, tzOffsetMin?: number): Promise<QuestStatePayload> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { state } = await this.loadSnapshot(user, tx, tzOffsetMin);
       return state;
@@ -1524,7 +1528,7 @@ export class PrismaQuestRepository implements QuestRepository {
   }
 
   async resetState(user: SessionUser, tzOffsetMin?: number): Promise<QuestStatePayload> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await tx.user.upsert({
         where: { id: user.id },
         update: { email: user.email, name: user.name, totalXp: 0, currentStreak: 0, lastActiveAt: null },
@@ -1542,7 +1546,7 @@ export class PrismaQuestRepository implements QuestRepository {
     user: SessionUser,
     input: { cur?: string; sound?: boolean },
   ): Promise<{ cur: string; sound: boolean }> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { state } = await this.loadSnapshot(user, tx);
       let nextCur = state.cur;
@@ -1590,7 +1594,7 @@ export class PrismaQuestRepository implements QuestRepository {
 
     const built = buildWorldFromTemplate(templateId, name, theme);
 
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const prev = await this.loadSnapshot(user, tx, tzOffsetMin);
 
@@ -1669,7 +1673,7 @@ export class PrismaQuestRepository implements QuestRepository {
     input: UpdateWorldInput,
     tzOffsetMin?: number,
   ): Promise<{ world: World; state: QuestStatePayload }> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { state: prevState, worlds } = await this.loadSnapshot(user, tx, tzOffsetMin);
       const existing = worlds.find((w) => w.id === worldId);
@@ -1738,7 +1742,7 @@ export class PrismaQuestRepository implements QuestRepository {
     worldId: string,
     tzOffsetMin?: number,
   ): Promise<{ deletedId: string; nextWorldId: string; state: QuestStatePayload }> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { state: prevState, worlds } = await this.loadSnapshot(user, tx, tzOffsetMin);
       const existing = worlds.find((w) => w.id === worldId);
@@ -1794,7 +1798,7 @@ export class PrismaQuestRepository implements QuestRepository {
     const boss = Boolean(input.isBoss);
     const icon = boss ? '🏆' : (typeof input.icon === 'string' && input.icon.trim() ? input.icon.trim() : '⚔️');
 
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { worlds } = await this.loadSnapshot(user, tx, tzOffsetMin);
       const world = worlds.find((w) => w.id === worldId);
@@ -1891,7 +1895,7 @@ export class PrismaQuestRepository implements QuestRepository {
     input: UpdateLevelInput,
     tzOffsetMin?: number,
   ): Promise<{ level: Level; state: QuestStatePayload }> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { worlds } = await this.loadSnapshot(user, tx, tzOffsetMin);
 
@@ -2032,7 +2036,7 @@ export class PrismaQuestRepository implements QuestRepository {
     levelId: string,
     tzOffsetMin?: number,
   ): Promise<{ deletedId: string; state: QuestStatePayload }> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { worlds } = await this.loadSnapshot(user, tx, tzOffsetMin);
 
@@ -2102,7 +2106,7 @@ export class PrismaQuestRepository implements QuestRepository {
       throw new RepositoryError(400, 'VALIDATION_ERROR', 'note must be at most 10000 characters');
     }
 
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { worlds } = await this.loadSnapshot(user, tx, tzOffsetMin);
 
@@ -2172,7 +2176,7 @@ export class PrismaQuestRepository implements QuestRepository {
     taskId: string,
     tzOffsetMin?: number,
   ): Promise<{ result: ToggleResult; state: QuestStatePayload }> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const snapshot = await this.loadSnapshot(user, tx, tzOffsetMin);
 
@@ -2272,7 +2276,7 @@ export class PrismaQuestRepository implements QuestRepository {
     input: UpdateTaskInput,
     tzOffsetMin?: number,
   ): Promise<{ task: Task; state: QuestStatePayload }> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { worlds } = await this.loadSnapshot(user, tx, tzOffsetMin);
 
@@ -2370,7 +2374,7 @@ export class PrismaQuestRepository implements QuestRepository {
     taskId: string,
     tzOffsetMin?: number,
   ): Promise<{ deletedId: string; state: QuestStatePayload }> {
-    return this.prisma.$transaction(async (tx: TxClient) => {
+    return this.runTx(async (tx) => {
       await this.ensureUserAndSeed(user, tx);
       const { worlds } = await this.loadSnapshot(user, tx, tzOffsetMin);
 

@@ -57,8 +57,8 @@ function jsonReq(
 
 describe("Gate 2 boundary, fallback, DAG, and markdown regression checks", () => {
   beforeEach(async () => {
-    delete process.env.AUTH_SECRET;
-    delete process.env.DATABASE_URL;
+    process.env.AUTH_SECRET = "";
+    process.env.DATABASE_URL = "";
     delete process.env.QUESTLINE_STORAGE;
     delete process.env.QUESTLINE_ALLOW_DB_FALLBACK;
     const res = await resetQuestline(jsonReq("/api/questline/reset", "POST"));
